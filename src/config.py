@@ -36,8 +36,10 @@ class Config:
         with open(CONFIG_PATH, "w") as f:
             json.dump(self._data, f, indent=2)
 
-    def get(self, key):
-        return self._data.get(key, DEFAULTS.get(key))
+    def get(self, key, default=None):
+        if key in self._data:
+            return self._data.get(key)
+        return DEFAULTS.get(key, default)
 
     def set(self, key, value, save=True):
         self._data[key] = value

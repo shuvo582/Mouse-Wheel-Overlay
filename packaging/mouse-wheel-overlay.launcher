@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Mouse Wheel Overlay launcher (installed by the .deb)
+exec python3 /usr/share/mouse-wheel-overlay/main.py "$@"

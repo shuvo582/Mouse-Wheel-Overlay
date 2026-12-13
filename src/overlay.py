@@ -1,4 +1,6 @@
 """Always-on-top vertical wheel overlay: drag to scroll, flick to glide."""
+import math
+
 import cairo
 import gi
 
@@ -8,7 +10,14 @@ from gi.repository import Gtk, Gdk, GLib
 from .wheel_widget import WheelWidget
 from .input_router import InputRouter
 
-DRAG_THRESHOLD = 3.0  # px before a press becomes a scroll drag
+PX_PER_CLICK = 30.0   # pen pixels travelled per injected wheel click
+MAX_FLICK_PX = 400.0  # cap px per 16 ms frame so a flick cannot flood X
+FLICK_MIN = 50.0       # minimum velocity (px/frame) to start a glide
+GLIDE_STOP = 0.05      # velocity at which the glide ends
+
+GRAB_MASK = (Gdk.EventMask.BUTTON_PRESS_MASK
+             | Gdk.EventMask.BUTTON_RELEASE_MASK
+             | Gdk.EventMask.POINTER_MOTION_MASK)
 
 
 class WheelOverlay(Gtk.Window):
@@ -16,7 +25,7 @@ class WheelOverlay(Gtk.Window):
         super().__init__()
         self.config = config
         self.on_position_change = on_position_change
-        self.router = InputRouter()
+        self.router = None
 
         self.set_title("Mouse Wheel Overlay")
         self.set_decorated(False)
@@ -41,12 +50,12 @@ class WheelOverlay(Gtk.Window):
                         | Gdk.EventMask.SCROLL_MASK
                         | Gdk.EventMask.SMOOTH_SCROLL_MASK)
 
-        # Drag state
+        # Drag state (mirrors the HTML demo)
         self.pressed = False
         self.last_y = None
-        self.pending_px = 0.0     # fractional accumulated scroll
-        self.velocity = 0.0
         self.last_move_time = 0
+        self.velocity = 0.0      # px per 16 ms frame
+        self.pending_px = 0.0    # fractional scroll accumulator
         self.glide_id = None
 
         self.connect("draw", self._on_draw_background)
@@ -54,8 +63,10 @@ class WheelOverlay(Gtk.Window):
         self.connect("button-press-event", self._on_press)
         self.connect("button-release-event", self._on_release)
         self.connect("motion-notify-event", self._on_motion)
+        self.connect("hide", lambda *_: self._stop_glide())
 
         self.show_all()
+        self.router = InputRouter(self.get_window().get_xid())
 
     # ----- layout -----------------------------------------------------
 
@@ -64,7 +75,6 @@ class WheelOverlay(Gtk.Window):
         self.resize(max(40, int(size * 0.5)), size)
         x, y = self._pixel_position()
         self.move(x, y)
-        self.set_opacity(1.0)
         self.wheel.set_theme(self.config.get("theme"))
 
     def _pixel_position(self):
@@ -85,11 +95,29 @@ class WheelOverlay(Gtk.Window):
         cr.set_operator(cairo.OPERATOR_OVER)
         return False
 
+    # ----- helpers ------------------------------------------------------
+
+    def _dir(self):
+        return -1.0 if self.config.get("invert") else 1.0
+
+    def _emit(self, scroll_px):
+        """Inject scroll_px (>0 = scroll down) using the click accumulator."""
+        if self.router is None:
+            return
+        self.pending_px += scroll_px
+        clicks = math.trunc(self.pending_px / PX_PER_CLICK)
+        if clicks:
+            self.pending_px -= clicks * PX_PER_CLICK
+            self.router.scroll(-clicks)  # router: + = up (button 4)
+            self.wheel.add_rotation(-clicks * 0.02)
+
     # ----- mouse wheel over the overlay --------------------------------
 
     def _on_scroll(self, widget, event):
+        if self.router is not None and self.router.injecting:
+            return True  # ignore our own injected events, break any loop
         if event.direction == Gdk.ScrollDirection.SMOOTH:
-            ok, dx, dy = event.get_scroll_deltas()
+            ok, _dx, dy = event.get_scroll_deltas()
             if not ok:
                 dy = 0.0
         elif event.direction == Gdk.ScrollDirection.UP:
@@ -99,54 +127,50 @@ class WheelOverlay(Gtk.Window):
         else:
             dy = 0.0
         if dy:
-            self._inject(dy * float(self.config.get("speed")))
-            self.wheel.add_rotation(dy * 0.02)
+            speed = float(self.config.get("speed"))
+            self._emit(dy * speed * PX_PER_CLICK * self._dir() / 3.0)
         return True
 
     # ----- press / drag / release on the wheel body ---------------------
 
     def _on_press(self, widget, event):
-        if event.button == 1:
-            self._stop_glide()
-            self.pressed = True
-            self.last_y = event.y_root
-            self.pending_px = 0.0
-            self.velocity = 0.0
-            self.last_move_time = event.time
-            return True
-        return False
+        if event.button != 1:
+            return False
+        self._stop_glide()
+        Gdk.pointer_grab(self.get_window(), True, GRAB_MASK,
+                         None, None, event.time)
+        self.pressed = True
+        self.last_y = event.y_root
+        self.last_move_time = event.time
+        self.velocity = 0.0
+        self.pending_px = 0.0
+        return True
 
     def _on_motion(self, widget, event):
         if not self.pressed or self.last_y is None:
             return False
         dy = event.y_root - self.last_y
         self.last_y = event.y_root
-        now = event.time
-        dt = max(4, now - self.last_move_time)
-        self.last_move_time = now
-        # velocity: px/s smoothed
-        self.velocity = 0.6 * self.velocity + 0.4 * (dy * 1000.0 / dt)
+        dt = max(4.0, float(event.time - self.last_move_time))
+        self.last_move_time = event.time
 
-        scroll_px = dy * float(self.config.get("speed"))
-        if self.config.get("invert"):
-            scroll_px = -scroll_px
-        self.pending_px += scroll_px
-        clicks = int(self.pending_px)
-        if clicks != 0:
-            self.pending_px -= clicks
-            self.router.scroll(-clicks)
-            self.wheel.add_rotation(-clicks * 0.02)
+        speed = float(self.config.get("speed"))
+        scroll_px = dy * speed * self._dir()
+        # demo: vel = .6*vel + .4*d*(16/dt)
+        self.velocity = 0.6 * self.velocity + 0.4 * (scroll_px * 16.0 / dt)
+        self.velocity = max(-MAX_FLICK_PX, min(MAX_FLICK_PX, self.velocity))
+        self._emit(scroll_px)
         return True
 
     def _on_release(self, widget, event):
-        if event.button == 1 and self.pressed:
-            self.pressed = False
-            self.last_y = None
-            # flick glide: decay velocity after release
-            if self.config.get("glide", 0) > 0 and abs(self.velocity) > 50:
-                self._start_glide()
-            return True
-        return False
+        if event.button != 1 or not self.pressed:
+            return False
+        self.pressed = False
+        self.last_y = None
+        Gdk.pointer_ungrab(event.time)
+        if self.config.get("glide", 0) > 0 and abs(self.velocity) > FLICK_MIN:
+            self._start_glide()
+        return True
 
     # ----- glide (flick momentum) ---------------------------------------
 
@@ -155,16 +179,8 @@ class WheelOverlay(Gtk.Window):
 
         def step():
             self.velocity *= decay
-            px = self.velocity / 1000.0 * 16.0  # px per 16ms frame
-            if self.config.get("invert"):
-                px = -px
-            self.pending_px += px * float(self.config.get("speed"))
-            clicks = int(self.pending_px)
-            if clicks != 0:
-                self.pending_px -= clicks
-                self.router.scroll(-clicks)
-                self.wheel.add_rotation(-clicks * 0.02)
-            if abs(self.velocity) < 20:
+            self._emit(self.velocity)
+            if abs(self.velocity) < GLIDE_STOP:
                 self.glide_id = None
                 return False
             return True
@@ -176,13 +192,3 @@ class WheelOverlay(Gtk.Window):
             GLib.source_remove(self.glide_id)
             self.glide_id = None
         self.velocity = 0.0
-
-    # ----- scroll injection ----------------------------------------------
-
-    def _inject(self, amount_px):
-        """Inject smooth-ish scroll; amount_px positive = scroll down."""
-        self.pending_px += amount_px
-        clicks = int(self.pending_px)
-        if clicks != 0:
-            self.pending_px -= clicks
-            self.router.scroll(-clicks)

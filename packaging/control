@@ -1,0 +1,13 @@
+Package: mouse-wheel-overlay
+Version: 1.0.0
+Section: utils
+Priority: optional
+Architecture: all
+Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0, python3-xlib, python3-cairo, gir1.2-ayatanaappindicator3-0.1 | gir1.2-appindicator3-0.1, x11-utils
+Recommends: xdotool
+Maintainer: shuvo <shuvo582@users.noreply.github.com>
+Description: Virtual scroll wheel overlay for graphics-tablet users (X11)
+ Always-on-top wheel widget: press-and-drag with a pen (or scroll with the
+ mouse over it) injects real wheel events into the window beneath the
+ overlay. Flick to glide. Size, position, speed, glide and theme are
+ configurable from the tray icon settings.

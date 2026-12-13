@@ -1,19 +1,29 @@
 #!/usr/bin/env python3
-"""Mouse Wheel Overlay — entry point."""
+"""Mouse Wheel Overlay — Debian-installed entry point."""
 import os
 import signal
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# Support both repo layout (src/ next to main.py) and installed layout
+# (/usr/share/mouse-wheel-overlay + /usr/lib/mouse-wheel-overlay).
+_INSTALLED_LIB = "/usr/lib/mouse-wheel-overlay"
+if os.path.isdir(_INSTALLED_LIB) and _INSTALLED_LIB not in sys.path:
+    sys.path.insert(0, _INSTALLED_LIB)
 
 import gi
 
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk
 
-from src.config import Config
-from src.overlay import WheelOverlay
-from src.taskbar_icon import TaskbarIcon
+try:
+    from src.config import Config
+    from src.overlay import WheelOverlay
+    from src.taskbar_icon import TaskbarIcon
+except ImportError:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from src.config import Config
+    from src.overlay import WheelOverlay
+    from src.taskbar_icon import TaskbarIcon
 
 
 def check_x11():

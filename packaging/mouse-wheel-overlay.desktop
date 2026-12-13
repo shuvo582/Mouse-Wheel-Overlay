@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Mouse Wheel Overlay
+Comment=Virtual scroll wheel for graphics tablet users (X11)
+Exec=mouse-wheel-overlay
+Icon=mouse-wheel-overlay
+Terminal=false
+Categories=Utility;Accessibility;
+StartupNotify=false
+X-GNOME-Autostart-enabled=false
