@@ -40,11 +40,24 @@ def main():
     app = Gtk.Application(application_id="io.github.shuvo582.MouseWheelOverlay")
 
     def on_activate(app):
-        overlay = WheelOverlay(config)
-        icon = TaskbarIcon(config, overlay, app)
+        ui = {}
+
+        def present_settings():
+            if ui.get("settings") is None:
+                from src.settings_window import SettingsWindow
+                ui["settings"] = SettingsWindow(config, ui["overlay"])
+            win = ui["settings"]
+            win.show_all()
+            win.present()
+            return win
+
+        ui["overlay"] = WheelOverlay(config, on_open_settings=present_settings)
+        overlay = ui["overlay"]
+        ui["icon"] = TaskbarIcon(config, overlay, app,
+                                 settings_window_factory=present_settings)
         app.hold()
         app._overlay = overlay
-        app._icon = icon
+        app._icon = ui["icon"]
         atexit.register(overlay.shutdown)
         for sig in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, lambda *_, o=overlay: o.shutdown() or sys.exit(0))

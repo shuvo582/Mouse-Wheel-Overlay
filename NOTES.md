@@ -25,7 +25,10 @@ Mouse Wheel Overlay — GTK3 overlay widget providing a virtual scroll wheel for
 - XTest scroll injection works only on X11; guard with session check.
 - Input region must go through gdk_window.shape_input_region() (modifies GDK window, not widget);
   direct X override gets overridden by GTK. Widget appears clicks-invisible mid-injection.
-- AppIndicator may need StatusNotifierItem fallback if DE lacks appindicator support.
+- AppIndicator needs a StatusNotifierItem host on the session bus. XFCE's default (XEmbed)
+  sys-tray has no StatusNotifierWatcher, so an Ayatana indicator renders nothing; we detect the
+  missing host and fall back to Gtk.StatusIcon. Settings are also reachable by right-clicking the
+  wheel body (no tray needed).
 - Pin-to-taskbar is manual (DE limitation); icon always present so pinning works.
 
 ## Conventions

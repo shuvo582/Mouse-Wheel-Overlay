@@ -2,7 +2,7 @@
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk, GdkPixbuf
+from gi.repository import Gtk, GdkPixbuf, Gio
 
 try:
     gi.require_version("AyatanaAppIndicator3", "0.1")
@@ -16,6 +16,24 @@ except (ValueError, ImportError):
     except (ValueError, ImportError):
         AppIndicator = None
         INDICATOR_AVAILABLE = False
+
+
+def _sni_host_present():
+    """True when a StatusNotifierItem host owns the session bus name, so an
+    AppIndicator will actually be rendered. XFCE's default (XEmbed) sys-tray
+    has no SNI watcher either registered, so we must fall back to
+    Gtk.StatusIcon there or the icon never appears."""
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        proxy = Gio.DBusProxy.new_sync(
+            bus, Gio.DBusProxyFlags.NONE, None,
+            "org.freedesktop.DBus", "/org/freedesktop/DBus",
+            "org.freedesktop.DBus", None)
+        names = proxy.call_sync("ListNames", None,
+                                Gio.DBusCallFlags.NONE, 1000, None)
+        return "org.kde.StatusNotifierWatcher" in names.unpack()[0]
+    except Exception:
+        return False
 
 
 def _make_icon_pixbuf(size=32, color=(0.12, 0.44, 0.55)):
@@ -50,7 +68,7 @@ class TaskbarIcon:
         self._build()
 
     def _build(self):
-        if not INDICATOR_AVAILABLE:
+        if not INDICATOR_AVAILABLE or not _sni_host_present():
             self.status_icon = Gtk.StatusIcon.new_from_pixbuf(_make_icon_pixbuf())
             self.status_icon.connect("activate", self.on_toggle)
             self.status_icon.connect("popup-menu", self.on_popup)

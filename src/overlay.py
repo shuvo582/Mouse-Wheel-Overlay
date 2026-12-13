@@ -21,10 +21,11 @@ GRAB_MASK = (Gdk.EventMask.BUTTON_PRESS_MASK
 
 
 class WheelOverlay(Gtk.Window):
-    def __init__(self, config, on_position_change=None):
+    def __init__(self, config, on_position_change=None, on_open_settings=None):
         super().__init__()
         self.config = config
         self.on_position_change = on_position_change
+        self.on_open_settings = on_open_settings
         self.router = None
 
         self.set_title("Mouse Wheel Overlay")
@@ -193,6 +194,10 @@ class WheelOverlay(Gtk.Window):
     # ----- press / drag / release on the wheel body ---------------------
 
     def _on_press(self, widget, event):
+        if event.button == 3:
+            if self.on_open_settings is not None:
+                self.on_open_settings()
+            return True
         if event.button != 1:
             return False
         self._stop_glide()
