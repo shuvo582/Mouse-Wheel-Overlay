@@ -6,12 +6,13 @@ CONFIG_DIR = os.path.expanduser("~/.config/mouse-wheel-overlay")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 
 DEFAULTS = {
-    "wheel_size": 120,
-    "position": [1400, 700],
-    "scroll_multiplier": 1.0,
-    "tablet_scroll_sensitivity": 1.0,
-    "opacity": 0.85,
-    "theme": "dark",
+    "size": 150,                    # vertical length of the wheel, px
+    "x_percent": 96,                # position across screen, 0-100
+    "y_percent": 55,                # position down screen, 0-100
+    "speed": 1.6,                   # drag px -> scroll px multiplier
+    "glide": 0.93,                  # flick momentum retention, 0-0.98
+    "invert": False,                # reverse scroll direction
+    "theme": "dark",                # dark | light
 }
 
 
@@ -38,9 +39,10 @@ class Config:
     def get(self, key):
         return self._data.get(key, DEFAULTS.get(key))
 
-    def set(self, key, value):
+    def set(self, key, value, save=True):
         self._data[key] = value
-        self.save()
+        if save:
+            self.save()
 
     def reload(self):
         self.load()

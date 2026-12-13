@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Mouse Wheel Overlay
+Comment=Virtual scroll wheel for graphics tablet users
+Exec=python3 /home/shuvo/Opencode/Virtual_Mouse_Wheel/Mouse-Wheel-Overlay/main.py
+Icon=input-mouse
+Terminal=false
+Categories=Utility;
+StartupNotify=false
