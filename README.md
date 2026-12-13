@@ -32,10 +32,13 @@ Left-click the taskbar icon to show/hide the overlay; right-click for the menu.
 `~/.config/mouse-wheel-overlay/config.json` (created on first run):
 ```json
 {
-  "wheel_size": 120,
-  "position": [1400, 700],
-  "scroll_multiplier": 1.0,
-  "tablet_scroll_sensitivity": 1.0
+"size": 150,
+"x_percent": 96,
+"y_percent": 55,
+"speed": 1.6,
+"glide": 0.93,
+"invert": false,
+"theme": "dark"
 }
 ```
 
@@ -44,7 +47,15 @@ Left-click the taskbar icon to show/hide the overlay; right-click for the menu.
 main.py              entry point
 src/overlay.py       overlay window + wheel rendering
 src/wheel_widget.py  custom wheel drawing
-src/input_router.py  scroll/pen capture -> XTest injection
-src/taskbar_icon.py  indicator icon (toggle + menu)
-src/config.py        JSON config with live reload
+src/input_router.py rate-limited XTest injection (Shape-trick input passthrough)
+src/taskbar_icon.py indicator icon (toggle + menu)
+src/settings_window.py settings dialog
+src/config.py JSON config with live reload
 ```
+
+## Debian package
+```bash
+./build_deb.sh
+sudo dpkg -i build/mouse-wheel-overlay_1.0.0_all.deb
+```
+
