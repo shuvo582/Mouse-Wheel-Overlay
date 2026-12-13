@@ -11,6 +11,11 @@ Mouse Wheel Overlay — GTK3 overlay widget providing a virtual scroll wheel for
   16 ms flush) so a flick can't flood the X server (PC-crash fix).
 - Injection passthrough: overlay input region emptied (X11 Shape ext, SK.Input) during each flush
   so fake events land on the window beneath instead of looping back into the overlay.
+- Fix A (2026-12): the pointer grab held during a drag routed XTest clicks back to the overlay, and
+  the raw-xlib Shape toggline was being overridden by GTK. Now each flush pulses the grab off,
+  empties the input region through Gdk.Window.input_shape_combine_region(), flushes both
+  connections (Gdk.flush + XSync) before injecting, then re-acquires the grab. WHEEL_DEBUG=1 logs
+  press/release/grab/inject.
 - Tablet input: stylus press-and-drag on widget grabs the pointer; continuous scroll during drag,
   velocity smoothing, flick glide on release.
 - Local build only (Feature.md overrides Agents.md CI rule); .deb via build_deb.sh + packaging/.

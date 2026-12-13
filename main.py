@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Mouse Wheel Overlay — Debian-installed entry point."""
+import atexit
 import os
 import signal
 import sys
@@ -44,6 +45,9 @@ def main():
         app.hold()
         app._overlay = overlay
         app._icon = icon
+        atexit.register(overlay.shutdown)
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, lambda *_, o=overlay: o.shutdown() or sys.exit(0))
 
     app.connect("activate", on_activate)
     signal.signal(signal.SIGINT, signal.SIG_DFL)

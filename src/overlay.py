@@ -8,7 +8,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, Gdk, GLib
 
 from .wheel_widget import WheelWidget
-from .input_router import InputRouter
+from .input_router import InputRouter, dbg
 
 PX_PER_CLICK = 30.0   # pen pixels travelled per injected wheel click
 MAX_FLICK_PX = 400.0  # cap px per 16 ms frame so a flick cannot flood X
@@ -57,6 +57,7 @@ class WheelOverlay(Gtk.Window):
         self.velocity = 0.0      # px per 16 ms frame
         self.pending_px = 0.0    # fractional scroll accumulator
         self.glide_id = None
+        self._grab_time = 0
 
         self.connect("draw", self._on_draw_background)
         self.connect("scroll-event", self._on_scroll)
@@ -66,7 +67,8 @@ class WheelOverlay(Gtk.Window):
         self.connect("hide", lambda *_: self._stop_glide())
 
         self.show_all()
-        self.router = InputRouter(self.get_window().get_xid())
+        self.router = InputRouter(self)
+        dbg("overlay xid=%d" % self.get_window().get_xid())
 
     # ----- layout -----------------------------------------------------
 
@@ -131,14 +133,73 @@ class WheelOverlay(Gtk.Window):
             self._emit(dy * speed * PX_PER_CLICK * self._dir() / 3.0)
         return True
 
+    # ----- injection passthrough (Fix A) ---------------------------------
+
+    def _set_input_shape(self, on):
+        """Toggle the GTK input region so injected clicks fall through."""
+        win = self.get_window()
+        if win is None:
+            return
+        if on:
+            w, h = win.get_width(), win.get_height()
+            region = cairo.Region(cairo.RectangleInt(0, 0, max(1, w), max(1, h)))
+        else:
+            region = cairo.Region()  # empty -> click-through
+        win.input_shape_combine_region(region, 0, 0)
+
+    def _release_pointer(self):
+        try:
+            seat = Gdk.Display.get_default().get_default_seat()
+            seat.ungrab()
+            dbg("seat.ungrab()")
+        except Exception as exc:  # pragma: no cover - defensive
+            dbg("ungrab failed: %s" % exc)
+
+    def _acquire_pointer(self):
+        if not self.pressed:
+            return
+        try:
+            Gdk.pointer_grab(self.get_window(), True, GRAB_MASK,
+                             None, None, self._grab_time)
+            dbg("pointer_grab re-acquired (time=%d)" % self._grab_time)
+        except Exception as exc:  # pragma: no cover - defensive
+            dbg("regrab failed: %s" % exc)
+
+    def begin_passthrough(self):
+        """Make the beneath-window the delivery target for fake events."""
+        self._release_pointer()
+        self._set_input_shape(False)
+        Gdk.flush()
+
+    def end_passthrough(self):
+        """Restore the overlay so it keeps receiving pen motion."""
+        self._set_input_shape(True)
+        self._acquire_pointer()
+        Gdk.flush()
+
+    def shutdown(self):
+        """Release any grab and restore the input region on exit."""
+        self._stop_glide()
+        try:
+            if self.pressed:
+                self._release_pointer()
+                self.pressed = False
+            self._set_input_shape(True)
+        except Exception:  # pragma: no cover - display may be gone
+            pass
+        if self.router is not None:
+            self.router.shutdown()
+
     # ----- press / drag / release on the wheel body ---------------------
 
     def _on_press(self, widget, event):
         if event.button != 1:
             return False
         self._stop_glide()
+        self._grab_time = event.time
         Gdk.pointer_grab(self.get_window(), True, GRAB_MASK,
                          None, None, event.time)
+        dbg("press: grab acquired (time=%d)" % event.time)
         self.pressed = True
         self.last_y = event.y_root
         self.last_move_time = event.time
@@ -168,6 +229,7 @@ class WheelOverlay(Gtk.Window):
         self.pressed = False
         self.last_y = None
         Gdk.pointer_ungrab(event.time)
+        dbg("release: grab released (time=%d)" % event.time)
         if self.config.get("glide", 0) > 0 and abs(self.velocity) > FLICK_MIN:
             self._start_glide()
         return True

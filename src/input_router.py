@@ -1,12 +1,28 @@
-"""XTest-based wheel injection routed to the window beneath the overlay."""
+"""XTest-based wheel injection routed to the window beneath the overlay.
+
+The overlay sits under the pointer, so raw XTest events would loop back into
+the overlay itself. Fix A: while the pen drags, the overlay holds a pointer
+grab for motion. Around each injection the overlay briefly releases that grab
+and empties its input region (through GTK, not raw Xlib), so the fake wheel
+events land on the window beneath; the grab is then re-acquired.
+"""
+import os
+import sys
+
 from gi.repository import GLib
-from Xlib.ext import shape
 import Xlib.display
 import Xlib.X
 import Xlib.error
 
 FLUSH_MS = 16
 MAX_PER_FLUSH = 3  # wheel clicks per flush; caps X server load
+
+DEBUG = os.environ.get("WHEEL_DEBUG") == "1"
+
+
+def dbg(msg):
+    if DEBUG:
+        print("[wheel] %s" % msg, file=sys.stderr, flush=True)
 
 
 def _install_error_handler(display):
@@ -17,17 +33,13 @@ def _install_error_handler(display):
 
 
 class InputRouter:
-    """Queued, rate-limited wheel injection (buttons 4/5).
+    """Queued, rate-limited wheel injection (buttons 4/5)."""
 
-    The overlay sits under the pointer, so raw XTest events would loop back
-    into the overlay itself. During each flush the overlay's input region is
-    briefly emptied (X11 Shape extension) so the fake wheel events are
-    delivered to the window beneath it instead.
-    """
-
-    def __init__(self, overlay_xid):
+    def __init__(self, overlay):
+        # overlay is the WheelOverlay; it owns the GTK window, input region
+        # and pointer grab, so the passthrough dance lives there.
+        self.overlay = overlay
         self.display = Xlib.display.Display()
-        self.win = self.display.create_resource_object("window", overlay_xid)
         _install_error_handler(self.display)
         self._queue = 0
         self._flush_id = None
@@ -43,15 +55,6 @@ class InputRouter:
         if self._queue and self._flush_id is None:
             self._flush_id = GLib.timeout_add(FLUSH_MS, self._flush)
 
-    def _set_input_region(self, on):
-        if on:
-            geom = self.win.get_geometry()
-            rects = [(0, 0, geom.width, geom.height)]
-        else:
-            rects = []
-        self.win.shape_rectangles(shape.SO.Set, shape.SK.Input, 0, rects)
-        self.display.flush()
-
     def _flush(self):
         step = max(-MAX_PER_FLUSH, min(MAX_PER_FLUSH, self._queue))
         if step == 0:
@@ -60,12 +63,21 @@ class InputRouter:
         self._queue -= step
         button = 4 if step > 0 else 5
         self._busy = True
-        self._set_input_region(False)
-        for _ in range(abs(step)):
-            self.display.xtest_fake_input(Xlib.X.ButtonPress, button)
-            self.display.xtest_fake_input(Xlib.X.ButtonRelease, button)
-        self.display.flush()
-        self._set_input_region(True)
-        self.display.flush()
-        self._busy = False
+        try:
+            self.overlay.begin_passthrough()   # ungrab + empty region (GTK)
+            self.display.sync()                # XSync: region + ungrab applied
+            for _ in range(abs(step)):
+                self.display.xtest_fake_input(Xlib.X.ButtonPress, button)
+                self.display.xtest_fake_input(Xlib.X.ButtonRelease, button)
+                dbg("inject button %d" % button)
+            self.display.sync()                # clicks processed before regrab
+        finally:
+            self.overlay.end_passthrough()     # restore region + re-grab
+            self._busy = False
         return True
+
+    def shutdown(self):
+        if self._flush_id is not None:
+            GLib.source_remove(self._flush_id)
+            self._flush_id = None
+        self._busy = False
