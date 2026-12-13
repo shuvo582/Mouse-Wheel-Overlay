@@ -56,6 +56,6 @@ src/config.py JSON config with live reload
 ## Debian package
 ```bash
 ./build_deb.sh
-sudo dpkg -i build/mouse-wheel-overlay_1.0.0_all.deb
+sudo dpkg -i build/mouse-wheel-overlay_1.0.2_all.deb
 ```
 

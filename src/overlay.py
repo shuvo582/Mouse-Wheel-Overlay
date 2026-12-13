@@ -58,14 +58,14 @@ class WheelOverlay(Gtk.Window):
         self.velocity = 0.0      # px per 16 ms frame
         self.pending_px = 0.0    # fractional scroll accumulator
         self.glide_id = None
-        self._grab_time = 0
+        self._poll_id = None
+        self._saw_down = False    # poll has seen Button1 pressed this drag
 
         self.connect("draw", self._on_draw_background)
         self.connect("scroll-event", self._on_scroll)
         self.connect("button-press-event", self._on_press)
         self.connect("button-release-event", self._on_release)
-        self.connect("motion-notify-event", self._on_motion)
-        self.connect("hide", lambda *_: self._stop_glide())
+        self.connect("hide", self._on_hide)
 
         self.show_all()
         self.router = InputRouter(self)
@@ -160,9 +160,10 @@ class WheelOverlay(Gtk.Window):
         if not self.pressed:
             return
         try:
-            Gdk.pointer_grab(self.get_window(), True, GRAB_MASK,
-                             None, None, self._grab_time)
-            dbg("pointer_grab re-acquired (time=%d)" % self._grab_time)
+            # CURRENT_TIME: a stale press timestamp makes XGrabPointer fail.
+            status = Gdk.pointer_grab(self.get_window(), True, GRAB_MASK,
+                                      None, None, Gdk.CURRENT_TIME)
+            dbg("pointer_grab re-acquired: %s" % status)
         except Exception as exc:  # pragma: no cover - defensive
             dbg("regrab failed: %s" % exc)
 
@@ -181,10 +182,12 @@ class WheelOverlay(Gtk.Window):
     def shutdown(self):
         """Release any grab and restore the input region on exit."""
         self._stop_glide()
+        self._stop_poll()
         try:
             if self.pressed:
                 self._release_pointer()
                 self.pressed = False
+                self.last_y = None
             self._set_input_shape(True)
         except Exception:  # pragma: no cover - display may be gone
             pass
@@ -201,48 +204,97 @@ class WheelOverlay(Gtk.Window):
         if event.button != 1:
             return False
         self._stop_glide()
-        self._grab_time = event.time
-        Gdk.pointer_grab(self.get_window(), True, GRAB_MASK,
-                         None, None, event.time)
-        dbg("press: grab acquired (time=%d)" % event.time)
+        self._stop_poll()
+        try:
+            status = Gdk.pointer_grab(self.get_window(), True, GRAB_MASK,
+                                      None, None, event.time)
+            dbg("press: grab %s" % status)
+        except Exception as exc:  # pragma: no cover - defensive
+            dbg("press grab failed: %s" % exc)
         self.pressed = True
+        self._saw_down = False
         self.last_y = event.y_root
-        self.last_move_time = event.time
+        self.last_move_time = GLib.get_monotonic_time()
         self.velocity = 0.0
         self.pending_px = 0.0
+        self._poll_id = GLib.timeout_add(8, self._poll_drag)
         return True
 
-    def _on_motion(self, widget, event):
-        if not self.pressed or self.last_y is None:
+    def _stop_poll(self):
+        if self._poll_id is not None:
+            GLib.source_remove(self._poll_id)
+            self._poll_id = None
+
+    def _poll_drag(self):
+        """Track the real pointer while pressed; independent of the grab."""
+        if not self.pressed or self.router is None:
+            self._poll_id = None
             return False
-        dy = event.y_root - self.last_y
-        self.last_y = event.y_root
-        dt = max(4.0, float(event.time - self.last_move_time))
-        self.last_move_time = event.time
+        try:
+            _x, y, down = self.router.query_pointer()
+        except Exception as exc:  # pragma: no cover - display may be gone
+            dbg("query_pointer failed: %s" % exc)
+            self._poll_id = None
+            return False
+        if down:
+            self._saw_down = True
+        elif self._saw_down:
+            # Mask confirmed the press earlier, so this is a real release
+            # (covers a lost button-release event).
+            self._poll_id = None  # this source ends when we return False
+            self._finish_drag()
+            return False
 
-        speed = float(self.config.get("speed"))
-        scroll_px = dy * speed * self._dir()
-        # demo: vel = .6*vel + .4*d*(16/dt)
-        self.velocity = 0.6 * self.velocity + 0.4 * (scroll_px * 16.0 / dt)
-        self.velocity = max(-MAX_FLICK_PX, min(MAX_FLICK_PX, self.velocity))
-        self._emit(scroll_px)
+        now = GLib.get_monotonic_time()
+        if self.last_y is not None:
+            dy = y - self.last_y
+            if dy:
+                dt = max(4.0, (now - self.last_move_time) / 1000.0)
+                self.last_move_time = now
+                speed = float(self.config.get("speed"))
+                scroll_px = dy * speed * self._dir()
+                self.velocity = 0.6 * self.velocity + 0.4 * (scroll_px * 16.0 / dt)
+                self.velocity = max(-MAX_FLICK_PX,
+                                    min(MAX_FLICK_PX, self.velocity))
+                self._emit(scroll_px)
+        self.last_y = y
         return True
+
+    def _finish_drag(self, start_glide=True):
+        self._stop_poll()
+        if not self.pressed:
+            return
+        self.pressed = False
+        self.last_y = None
+        self._saw_down = False
+        try:
+            Gdk.pointer_ungrab(Gdk.CURRENT_TIME)
+        except Exception:  # pragma: no cover - display may be gone
+            pass
+        dbg("drag finished (glide=%s)" % start_glide)
+        if start_glide and self.config.get("glide", 0) > 0 \
+                and abs(self.velocity) > FLICK_MIN:
+            self._start_glide()
+
+    def _on_hide(self, *_args):
+        self._stop_glide()
+        self._stop_poll()
+        if self.pressed:
+            self.pressed = False
+            self.last_y = None
+        self._release_pointer()
 
     def _on_release(self, widget, event):
         if event.button != 1 or not self.pressed:
             return False
-        self.pressed = False
-        self.last_y = None
-        Gdk.pointer_ungrab(event.time)
-        dbg("release: grab released (time=%d)" % event.time)
-        if self.config.get("glide", 0) > 0 and abs(self.velocity) > FLICK_MIN:
-            self._start_glide()
+        self._finish_drag()
         return True
 
     # ----- glide (flick momentum) ---------------------------------------
 
     def _start_glide(self):
-        decay = float(self.config.get("glide"))
+        # Clamp below 1.0 so a stale/hand-edited config cannot spin forever.
+        decay = min(0.98, max(0.0, float(self.config.get("glide"))))
 
         def step():
             self.velocity *= decay

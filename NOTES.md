@@ -7,8 +7,8 @@ Mouse Wheel Overlay — GTK3 overlay widget providing a virtual scroll wheel for
 - Stack: Python 3.12 + PyGObject (GTK3) + python-xlib (XTest).
 - X11 session confirmed (DISPLAY=:0.0); Wayland not targeted.
 - Taskbar toggle = dedicated pinned indicator icon (AppIndicator), left-click toggles overlay.
-- Scroll injection: XTestFakeButtonEvent buttons 4/5, queued + rate-limited (max 3 clicks per
-  16 ms flush) so a flick can't flood the X server (PC-crash fix).
+- Scroll injection: XTestFakeButtonEvent buttons 4/5, queued + rate-limited (max 6 clicks per
+  16 ms flush, queue capped at 24) so a flick can't flood the X server (PC-crash fix).
 - Injection passthrough: overlay input region emptied (X11 Shape ext, SK.Input) during each flush
   so fake events land on the window beneath instead of looping back into the overlay.
 - Fix A (2026-12): the pointer grab held during a drag routed XTest clicks back to the overlay, and
@@ -19,6 +19,13 @@ Mouse Wheel Overlay — GTK3 overlay widget providing a virtual scroll wheel for
 - Tablet input: stylus press-and-drag on widget grabs the pointer; continuous scroll during drag,
   velocity smoothing, flick glide on release.
 - Local build only (Feature.md overrides Agents.md CI rule); .deb via build_deb.sh + packaging/.
+- 1.0.1 (2026-12): settings rebuilt as slider+spinbox rows (fixes overlapping grid cells and
+  the zero-arg lambda TypeError); config saves debounced 300 ms; injection queue capped at 24
+  clicks with a 40 ms echo guard; grab released on lost release/hide; Quit button in settings.
+- 1.0.2 (2026-12): drag scroll is now driven by an 8 ms XQueryPointer poll instead of motion
+  events, so it survives losing the pointer grab (pause then move keeps scrolling until the
+  physical release). Re-grab uses GDK_CURRENT_TIME and logs GrabStatus; state-based
+  stuck-release guess removed.
 
 ## Gotchas
 - GTK overlay must be undecorated + RGBA; use visual depth check for transparency.
@@ -30,6 +37,8 @@ Mouse Wheel Overlay — GTK3 overlay widget providing a virtual scroll wheel for
   missing host and fall back to Gtk.StatusIcon. Settings are also reachable by right-clicking the
   wheel body (no tray needed).
 - Pin-to-taskbar is manual (DE limitation); icon always present so pinning works.
+- Re-grabbing with the original press timestamp fails (stale XGrabPointer time); use
+  GDK_CURRENT_TIME. Never make continuous scrolling depend on the grab: poll the pointer.
 
 ## Conventions
 - src/ modules: overlay, wheel_widget, input_router, taskbar_icon, config.

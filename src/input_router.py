@@ -8,6 +8,7 @@ events land on the window beneath; the grab is then re-acquired.
 """
 import os
 import sys
+import time
 
 from gi.repository import GLib
 import Xlib.display
@@ -15,7 +16,9 @@ import Xlib.X
 import Xlib.error
 
 FLUSH_MS = 16
-MAX_PER_FLUSH = 3  # wheel clicks per flush; caps X server load
+MAX_PER_FLUSH = 6   # wheel clicks per flush; fewer grab/shape toggles
+MAX_QUEUE = 24      # drop backlog beyond this so a flick can't peg the CPU
+ECHO_GUARD_MS = 40  # ignore our own injected scroll events just after a flush
 
 DEBUG = os.environ.get("WHEEL_DEBUG") == "1"
 
@@ -44,14 +47,19 @@ class InputRouter:
         self._queue = 0
         self._flush_id = None
         self._busy = False
+        self._last_inject_s = 0.0
 
     @property
     def injecting(self):
-        return self._busy
+        if self._busy:
+            return True
+        # Events our own XTest flush queued can reach GTK after _busy drops.
+        return (time.monotonic() - self._last_inject_s) * 1000.0 < ECHO_GUARD_MS
 
     def scroll(self, clicks):
         """Queue wheel clicks; clicks > 0 = scroll up (button 4)."""
         self._queue += int(clicks)
+        self._queue = max(-MAX_QUEUE, min(MAX_QUEUE, self._queue))
         if self._queue and self._flush_id is None:
             self._flush_id = GLib.timeout_add(FLUSH_MS, self._flush)
 
@@ -59,6 +67,7 @@ class InputRouter:
         step = max(-MAX_PER_FLUSH, min(MAX_PER_FLUSH, self._queue))
         if step == 0:
             self._flush_id = None
+            self._last_inject_s = time.monotonic()
             return False
         self._queue -= step
         button = 4 if step > 0 else 5
@@ -74,7 +83,13 @@ class InputRouter:
         finally:
             self.overlay.end_passthrough()     # restore region + re-grab
             self._busy = False
+            self._last_inject_s = time.monotonic()
         return True
+
+    def query_pointer(self):
+        """Return (root_x, root_y, button1_down) for the current pointer."""
+        q = self.display.screen().root.query_pointer()
+        return q.root_x, q.root_y, bool(q.mask & Xlib.X.Button1Mask)
 
     def shutdown(self):
         if self._flush_id is not None:

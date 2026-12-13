@@ -45,7 +45,10 @@ def main():
         def present_settings():
             if ui.get("settings") is None:
                 from src.settings_window import SettingsWindow
-                ui["settings"] = SettingsWindow(config, ui["overlay"])
+                win = SettingsWindow(config, ui["overlay"],
+                                     on_quit=app.quit)
+                app.add_window(win)
+                ui["settings"] = win
             win = ui["settings"]
             win.show_all()
             win.present()

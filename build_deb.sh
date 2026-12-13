@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="1.0.0"
+VERSION="1.0.2"
 APP="mouse-wheel-overlay"
 ROOT="build/deb-root"
 OUT="build/${APP}_${VERSION}_all.deb"
